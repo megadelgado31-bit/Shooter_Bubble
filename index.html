@@ -1,0 +1,1266 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Бабл Шутер</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#0b1020;font-family:'Segoe UI',Arial,Helvetica,sans-serif;
+    -webkit-user-select:none;user-select:none;touch-action:none}
+  canvas{display:block}
+  #bar{position:fixed;top:6px;height:42px;box-sizing:border-box;
+       padding:0 14px;
+       background:linear-gradient(180deg,rgba(30,42,84,.92),rgba(16,22,48,.92));
+       border:2px solid rgba(122,216,255,.45);border-radius:14px;
+       box-shadow:0 2px 12px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.08);
+       color:#fff;font-size:19px;font-weight:bold;text-shadow:0 1px 4px #000;
+       z-index:5;pointer-events:none;white-space:nowrap}
+  #bar span{position:absolute;top:50%;transform:translateY(-50%)}
+  #bar .sc{left:14px}
+  #bar .rec{color:#ffd76b;left:50%;transform:translate(-50%,-50%)}
+  #bar .lvl{color:#7fd8ff;right:14px}
+  #overlay{position:fixed;inset:0;background:rgba(8,10,22,.88);display:flex;flex-direction:column;
+           align-items:center;justify-content:center;z-index:10;color:#fff;text-align:center;
+           transition:opacity .25s;padding:10px}
+  #title{font-size:26px;margin:0 0 10px;letter-spacing:4px;color:#7fd8ff;
+         text-shadow:0 0 18px rgba(122,216,255,.55)}
+  #rules{max-width:340px;width:92%;box-sizing:border-box;
+         padding:14px 18px;
+         background:linear-gradient(180deg,rgba(30,42,84,.92),rgba(16,22,48,.92));
+         border:2px solid rgba(122,216,255,.45);border-radius:16px;
+         box-shadow:0 4px 20px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.08)}
+  #rules h2{font-size:18px;margin:2px 0 10px;color:#7fd8ff;letter-spacing:1px}
+  #rules p{font-size:15px;line-height:1.45;margin:10px 0;color:#eaf2ff}
+  #ovmsg{font-size:16px;line-height:1.7;margin:4px;opacity:.9;max-width:320px}
+  #btn{margin-top:16px;padding:13px 46px;font-size:20px;font-weight:bold;letter-spacing:2px;
+       background:linear-gradient(180deg,#3aa0ff,#1f6fd6);color:#fff;border:none;border-radius:14px;
+       cursor:pointer;box-shadow:0 4px 18px rgba(58,160,255,.4)}
+  #btn:active{transform:scale(.96)}
+  .hidden{opacity:0;pointer-events:none}
+  .gone{display:none}
+  @media (max-height:480px){
+    #title{font-size:18px;margin:0 0 6px}
+    #rules{padding:8px 12px;border-radius:12px}
+    #rules h2{font-size:14px;margin:0 0 4px}
+    #rules p{font-size:12px;line-height:1.35;margin:5px 0}
+    #btn{margin-top:10px;padding:9px 34px;font-size:16px}
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="bar"><span class="sc" id="scoreTxt">Очки: 0</span><span class="rec" id="recTxt"></span><span class="lvl" id="lvlTxt">Уровень 1</span></div>
+<div id="overlay">
+  <h1 id="title">БАБЛ ШУТЕР</h1>
+  <div id="rules">
+    <h2>Как играть</h2>
+    <p>Стреляй и собирай три и более одинаковых шарика. Группа лопается и приносит очки.</p>
+    <p>Чем больше группа, тем больше очков.</p>
+    <p>Пузырьки вверху — счёт промахов. Пять промахов подряд добавят новый ряд.</p>
+    <p>Нажми на шарик «след.», чтобы поменять их местами.</p>
+    <p>Если шарики дойдут до низа, игра закончится.</p>
+  </div>
+  <div id="ovmsg" class="gone"></div>
+  <button id="btn">ИГРАТЬ</button>
+</div>
+
+<script src="https://unpkg.com/@vkontakte/vk-bridge/dist/browser.min.js"></script>
+<script>
+// ================= БАЗА =================
+const canvas=document.getElementById('c');
+const ctx=canvas.getContext('2d');
+const bar=document.getElementById('bar'), scoreTxt=document.getElementById('scoreTxt'), recTxt=document.getElementById('recTxt'), lvlTxt=document.getElementById('lvlTxt');
+const overlay=document.getElementById('overlay'), ovmsg=document.getElementById('ovmsg'), rules=document.getElementById('rules'), title=document.getElementById('title');
+const btn=document.getElementById('btn');
+
+let W=0,H=0,DPR=1;
+let FW=0,FX=0; // ширина и левый край игрового поля
+let cols=10, r=20, offX=0, offY=0, rowH=0, shootX=0, shootY=0, deathY=0;
+let nextX=0, nextY=0; // позиция шарика «след.»
+let missY=0;          // высота индикатора промахов
+let BAR_H=50;         // высота нижней панели с кнопками
+let BTN_R=19;         // радиус иконки кнопки
+let btns=[];          // кнопки нижней панели: {id,x,y,r}
+let winBtns=[];       // кнопки окон (меню/подтверждение): {id,x,y,w,h}
+let menuBtns=[];      // кнопки главного меню: {id,x,y,w,h}
+let menuPressed=null; // какая кнопка меню сейчас нажата (для подсветки)
+
+// подгоняем шрифт рамки, чтобы весь текст влезал в границы
+function fitBar(){
+  bar.style.fontSize='19px';
+  let size=19;
+  while(bar.scrollWidth>bar.clientWidth-4 && size>13){
+    size--;
+    bar.style.fontSize=size+'px';
+  }
+}
+
+function resize(){
+  DPR=Math.min(devicePixelRatio||1,2);
+  W=window.innerWidth; H=window.innerHeight;
+  canvas.width=W*DPR; canvas.height=H*DPR;
+  canvas.style.width=W+'px'; canvas.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  FW=Math.min(W,520); FX=(W-FW)/2;   // поле по центру
+  cols=10;
+  r=(FW-6)/20;                 // радиус шарика: полные ряды почти касаются стенок
+  offX=FX+FW/2-9*r;            // центрируем ряды между стенками
+  offY=72+r;                   // ниже рамки HUD и индикатора промахов
+  rowH=r*1.732;                // шаг рядов (гекс-упаковка)
+  BAR_H=H<560?44:50;           // на невысоких экранах панель ещё тоньше
+  BTN_R=BAR_H<46?16:19;        // и иконки мельче
+  shootX=FX+FW/2; shootY=H-BAR_H-r*2.1;
+  deathY=shootY-r*1.1;
+  nextX=shootX+r*2.4; nextY=shootY+r*0.9;
+  missY=offY-r-14;             // пять пузырьков между HUD и потолком поля
+  bar.style.left=(FX+8)+'px';
+  bar.style.width=(FW-16)+'px';
+  // кнопки нижней панели: рестарт, звук, вопрос, меню
+  btns=[
+    {id:'restart',x:FX+FW*0.14,y:H-BAR_H/2,r:BTN_R},
+    {id:'sound',  x:FX+FW*0.38,y:H-BAR_H/2,r:BTN_R},
+    {id:'help',   x:FX+FW*0.62,y:H-BAR_H/2,r:BTN_R},
+    {id:'menu',   x:FX+FW*0.86,y:H-BAR_H/2,r:BTN_R},
+  ];
+  fitBar();
+}
+addEventListener('resize',resize);
+
+// ================= ЦВЕТА =================
+const PALETTE=['#ff4757','#ffd21f','#2ee87f','#3aa0ff','#c05cff','#ff6ec7'];
+// глобальный сдвиг чётности рядов: после добавления ряда сверху смещение меняется
+let topParity=0;
+function rowOdd(a){ return (a+topParity)%2; }
+// сколько шариков в ряду: чётные — 10, нечётные (сдвинутые) — 9
+function rowLen(a){ return rowOdd(a)? cols-1 : cols; }
+function cellX(row,col){ return offX+(rowOdd(row)?r:0)+col*2*r; }
+function cellY(row){ return offY+row*rowH; }
+
+// ================= СОСТОЯНИЕ =================
+let grid=[], level=1, score=0, best=+(localStorage.getItem('bub_best')||0);
+let state='mainmenu'; // mainmenu | record | leaders | help | play | pause | confirm | over | exit
+let stateBefore='mainmenu'; // куда вернуться после окна правил
+let canContinue=false;      // есть ли активная партия для кнопки «ПРОДОЛЖИТЬ»
+let cur=null, nxt=null;
+let fly=null; // летящий шарик {x,y,vx,vy,color,trail:[]}
+let falling=[], pops=[], parts=[], banner=0, bannerText='';
+let aimA=-Math.PI/2, aiming=false;
+let aimTarget=-Math.PI/2;    // куда целится палец
+let touchAim=false;          // идёт ли плавный доворот прицела
+let lastTouch=false;         // последний ввод был касанием
+let ghostX=0, ghostY=0, ghostInit=false; // пузырёк-прицел и его плавное скольжение
+let gdt=0;                   // длительность кадра для плавных эффектов
+let swapFlash=0;             // вспышка при обмене шариков
+let misses=0;                // счёт промахов подряд (0..5)
+let dropOff=0;               // визуальное смещение поля при спуске нового ряда (пиксели)
+const DROP_TIME=0.35;        // длительность спуска ряда, секунд
+let soundOn=localStorage.getItem('bub_snd')!=='0'; // звук вкл/выкл
+
+// защита от дребезга сенсора: один палец — один выстрел
+let activePointer=null;      // id активного пальца (или null)
+let downTime=0;              // когда палец коснулся экрана (мс)
+let lastUpTime=0;            // когда палец отпустили (мс)
+let shootCd=0;               // перерыв между выстрелами, секунд
+
+// ================= VK SDK =================
+// ID приложения ВК: 54991651
+let vk=null, inVK=false;
+if(window.vkBridge){
+  vk=window.vkBridge;
+  vk.send('VKWebAppInit')
+    .then(()=>{ inVK=true; })
+    .catch(()=>{ inVK=false; }); // вне ВК (открыли файлом) — играем как обычно
+}
+// межстраничная реклама: не чаще, чем раз в 90 секунд (по правилам ВК)
+let lastAdTime=0;
+const AD_COOLDOWN=90; // секунд между показами
+function showAdIfAllowed(){
+  if(!inVK||!vk) return;
+  const now=Date.now();
+  if(now-lastAdTime<AD_COOLDOWN*1000) return;
+  lastAdTime=now;
+  vk.send('VKWebAppShowNativeAds',{ad_format:'interstitial'}).catch(()=>{});
+}
+// настоящая таблица лидеров ВК: открываем окно и сразу отправляем рекорд
+function openLeaders(){
+  if(inVK&&vk){
+    vk.send('VKWebAppShowLeaderBoardBox',{user_result:best})
+      .catch(()=>{ state='leaders'; }); // не сработало — покажем заглушку
+  }else{
+    state='leaders'; // вне ВК — окно-заглушка
+  }
+}
+// закрытие игры: внутри ВК — нативное закрытие приложения
+function closeVKApp(){
+  if(inVK&&vk){
+    vk.send('VKWebAppClose',{status:'done'}).catch(()=>{});
+    return true;
+  }
+  return false;
+}
+
+function buildBoard(rowsCount,nColors){
+  grid=[];
+  for(let rI=0;rI<rowsCount;rI++){
+    const row=new Array(cols).fill(-1);
+    for(let c=0;c<rowLen(rI);c++) row[c]=Math.floor(Math.random()*nColors);
+    grid.push(row);
+  }
+}
+function newLevel(){
+  const n=Math.min(4+level,8);
+  topParity=0;
+  buildBoard(n, Math.min(3+Math.floor(level/2)+1,6));
+  cur=randColorOnBoard(); nxt=randColorOnBoard();
+  fly=null; falling=[]; pops=[]; parts=[];
+  ghostInit=false;
+  misses=0;
+  dropOff=0;
+  showBanner('Уровень '+level,1.8);
+  updateHUD();
+}
+function randColorOnBoard(){
+  const present=new Set();
+  grid.forEach((row,i)=>{ for(let c=0;c<rowLen(i);c++) if(row[c]>=0) present.add(row[c]); });
+  const arr=[...present];
+  return arr.length? arr[Math.floor(Math.random()*arr.length)] : Math.floor(Math.random()*3);
+}
+function updateHUD(){
+  scoreTxt.textContent='Очки: '+score;
+  recTxt.textContent=best?('Рекорд: '+best):'';
+  lvlTxt.textContent='Уровень '+level;
+  fitBar();
+}
+
+// ================= СОСЕДИ (гекс-сетка) =================
+function neighbors(rI,cI){
+  const odd=rowOdd(rI);
+  return [[rI,cI-1],[rI,cI+1],
+          [rI-1,odd?cI:cI-1],[rI-1,odd?cI+1:cI],
+          [rI+1,odd?cI:cI-1],[rI+1,odd?cI+1:cI]]
+         .filter(([a,b])=>a>=0&&a<grid.length&&b>=0&&b<rowLen(a));
+}
+function get(rI,cI){ return grid[rI][cI]; }
+
+// ================= ЛОПАНИЕ =================
+function processMatches(rI,cI){
+  const color=get(rI,cI);
+  // группа того же цвета
+  const seen=new Set([rI+','+cI]); const stack=[[rI,cI]]; const group=[];
+  while(stack.length){
+    const [a,b]=stack.pop(); group.push([a,b]);
+    for(const [na,nb] of neighbors(a,b)){
+      const k=na+','+nb;
+      if(!seen.has(k)&&get(na,nb)===color){ seen.add(k); stack.push([na,nb]); }
+    }
+  }
+  if(group.length<3){ sTick(); return false; }
+  // лопаем
+  for(const [a,b] of group){
+    spawnPop(cellX(a,b),cellY(a),PALETTE[color]);
+    grid[a][b]=-1;
+  }
+  score+=group.length*10; sPop(group.length);
+  // падающие: всё, что не связано с верхним рядом
+  const conn=new Set();
+  const st2=[];
+  for(let c=0;c<rowLen(0);c++) if(grid[0]&&grid[0][c]>=0){ st2.push([0,c]); conn.add('0,'+c); }
+  while(st2.length){
+    const [a,b]=st2.pop();
+    for(const [na,nb] of neighbors(a,b)){
+      const k=na+','+nb;
+      if(!conn.has(k)&&get(na,nb)>=0){ conn.add(k); st2.push([na,nb]); }
+    }
+  }
+  let dropped=0;
+  for(let a=0;a<grid.length;a++)for(let b=0;b<rowLen(a);b++){
+    if(grid[a][b]>=0 && !conn.has(a+','+b)){
+      falling.push({x:cellX(a,b),y:cellY(a),vx:(Math.random()-0.5)*60,vy:0,
+                    color:grid[a][b],a:1,sp:(Math.random()-0.5)*4});
+      grid[a][b]=-1; dropped++;
+    }
+  }
+  if(dropped) score+=dropped*20;
+  updateHUD();
+  // уровень пройден?
+  let any=false;
+  for(let a=0;a<grid.length;a++)for(let b=0;b<rowLen(a);b++) if(grid[a][b]>=0) any=true;
+  if(!any){ level++; best=Math.max(best,score); localStorage.setItem('bub_best',best); sLevel(); newLevel(); }
+  return true;
+}
+
+// ================= ПРОМАХИ =================
+function addRow(){
+  const present=new Set();
+  for(let a=0;a<grid.length;a++)for(let c=0;c<rowLen(a);c++) if(grid[a][c]>=0) present.add(grid[a][c]);
+  const arr=[...present];
+  topParity++; // вставка ряда сверху меняет смещение всех рядов
+  const row=new Array(cols).fill(-1);
+  const len=rowLen(0);
+  for(let c=0;c<len;c++) row[c]=arr.length?arr[Math.floor(Math.random()*arr.length)]:Math.floor(Math.random()*3);
+  grid.unshift(row);
+  dropOff=rowH;  // поле визуально поднимается на ряд и плавно спускается на место
+  showBanner('Новый ряд!',1.6);
+}
+function registerMiss(){
+  misses++;
+  sMiss();
+  spawnMissFx(misses-1);
+  if(misses>=5){
+    misses=0;
+    addRow();
+  }
+}
+
+// ================= ПРИЛИПАНИЕ ШАРИКА =================
+function snapBubble(b){
+  const rowF=(b.y-offY)/rowH;
+  const cands=[]; // только «держащиеся» клетки: потолок или рядом шарик
+  const maxRow=Math.max(grid.length, Math.ceil(rowF)+2);
+  while(grid.length<maxRow) grid.push(new Array(cols).fill(-1));
+  for(let a=0;a<Math.min(grid.length,maxRow+1);a++){
+    for(let cB=0;cB<rowLen(a);cB++){
+      const x=cellX(a,cB), y=cellY(a);
+      if(x>FX+FW-r-2||x<FX+r+2) continue;
+      if(grid[a][cB]>=0) continue;
+      // клетка должна держаться: верхний ряд (потолок) или есть сосед-шарик
+      let held=(a===0);
+      if(!held){
+        for(const [na,nb] of neighbors(a,cB)){
+          if(grid[na][nb]>=0){ held=true; break; }
+        }
+      }
+      if(!held) continue;
+      const d=Math.hypot(x-b.x,y-b.y);
+      if(d<2*r*1.05) cands.push({cell:[a,cB],d});
+    }
+  }
+  if(!cands.length) return;
+  // ближайшая из «держащихся» клеток — висеть шарик больше не может
+  cands.sort((p,q)=>p.d-q.d);
+  const [a,cB]=cands[0].cell;
+  grid[a][cB]=b.color;
+  const ok=processMatches(a,cB);
+  if(ok){ misses=0; }      // удачный выстрел сбрасывает счёт промахов
+  else { registerMiss(); } // выстрел мимо — промах
+}
+
+// ================= ЭФФЕКТЫ =================
+function spawnPop(x,y,color){
+  for(let i=0;i<10;i++){
+    const a=Math.random()*Math.PI*2, s=40+Math.random()*120;
+    parts.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:0.5,color,r:2+Math.random()*3});
+  }
+}
+function spawnMissFx(i){
+  // маленький «пшик» у заполненного пузырька индикатора
+  const gap=r*1.1, startX=FX+FW/2-(4*gap)/2;
+  const x=startX+i*gap, y=missY;
+  for(let k=0;k<6;k++){
+    const a=Math.random()*Math.PI*2, s=20+Math.random()*50;
+    parts.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:0.4,color:'#ff4757',r:1.5+Math.random()*2});
+  }
+}
+function drawBubble(x,y,color,alpha=1,scale=1){
+  const col=PALETTE[color]||'#fff';
+  ctx.save(); ctx.globalAlpha=alpha; ctx.translate(x,y); ctx.scale(scale,scale);
+  const g=ctx.createRadialGradient(-r*0.3,-r*0.35,r*0.1,0,0,r);
+  g.addColorStop(0,'#ffffff');
+  g.addColorStop(0.25,col);
+  g.addColorStop(1,shade(col,0.55));
+  ctx.fillStyle=g;
+  ctx.beginPath(); ctx.arc(0,0,r-1,0,7); ctx.fill();
+  ctx.strokeStyle='rgba(255,255,255,.25)'; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.arc(0,0,r-1,0,7); ctx.stroke();
+  ctx.fillStyle='rgba(255,255,255,.55)';
+  ctx.beginPath(); ctx.arc(-r*0.32,-r*0.38,r*0.22,0,7); ctx.fill();
+  ctx.restore();
+}
+// прозрачный пузырёк-прицел на конце пунктира
+function drawAimGhost(x,y,color){
+  const col=PALETTE[color]||'#fff';
+  ctx.save();
+  ctx.translate(x,y);
+  // мягкое свечение вокруг
+  ctx.shadowColor=col;
+  ctx.shadowBlur=10;
+  // лёгкая заливка того же цвета
+  ctx.fillStyle='rgba(255,255,255,0.06)';
+  ctx.beginPath(); ctx.arc(0,0,r-1.5,0,7); ctx.fill();
+  ctx.fillStyle=hexA(col,0.14);
+  ctx.beginPath(); ctx.arc(0,0,r-1.5,0,7); ctx.fill();
+  // контур
+  ctx.lineWidth=2;
+  ctx.strokeStyle=hexA(col,0.85);
+  ctx.beginPath(); ctx.arc(0,0,r-1.5,0,7); ctx.stroke();
+  // блик как у обычных шариков
+  ctx.shadowBlur=0;
+  ctx.fillStyle='rgba(255,255,255,.55)';
+  ctx.beginPath(); ctx.arc(-r*0.32,-r*0.38,r*0.22,0,7); ctx.fill();
+  ctx.restore();
+}
+// шарик «след.» со статичным кольцом-обводкой (не задевает слово «след.»)
+function drawNextBubble(){
+  ctx.save();
+  ctx.translate(nextX,nextY);
+  // мягкое свечение вокруг кольца
+  ctx.shadowColor='rgba(122,216,255,.7)';
+  ctx.shadowBlur=8;
+  // компактное статичное кольцо: ниже слова «след.», вокруг шарика
+  ctx.lineWidth=2;
+  ctx.strokeStyle='rgba(122,216,255,.55)';
+  ctx.beginPath(); ctx.arc(0,0,r*1.15,0,7); ctx.stroke();
+  ctx.restore();
+  // сам шарик (с вспышкой при обмене)
+  const flash=swapFlash>0? 1+swapFlash*0.35 : 1;
+  drawBubble(nextX,nextY,nxt,1,0.7*flash);
+}
+// индикатор промахов: пять пузырьков под рамкой HUD
+function drawMisses(){
+  if(state!=='play') return;
+  const gap=r*1.1, mr=6;
+  const startX=FX+FW/2-(4*gap)/2;
+  for(let i=0;i<5;i++){
+    const x=startX+i*gap;
+    ctx.save();
+    if(i<misses){
+      ctx.shadowColor='#ff4757'; ctx.shadowBlur=8;
+      ctx.fillStyle='#ff4757';
+      ctx.beginPath(); ctx.arc(x,missY,mr,0,7); ctx.fill();
+      ctx.shadowBlur=0;
+      ctx.fillStyle='rgba(255,255,255,.45)';
+      ctx.beginPath(); ctx.arc(x-mr*0.3,missY-mr*0.35,mr*0.25,0,7); ctx.fill();
+    }else{
+      ctx.strokeStyle='rgba(122,216,255,.5)'; ctx.lineWidth=1.5;
+      ctx.beginPath(); ctx.arc(x,missY,mr,0,7); ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+// цвет в формате rgba
+function hexA(hex,a){
+  const n=parseInt(hex.slice(1),16);
+  return 'rgba('+((n>>16)&255)+','+((n>>8)&255)+','+(n&255)+','+a+')';
+}
+function shade(hex,k){
+  const n=parseInt(hex.slice(1),16);
+  const R=(n>>16)&255,G=(n>>8)&255,B=n&255;
+  return 'rgb('+Math.round(R*k)+','+Math.round(G*k)+','+Math.round(B*k)+')';
+}
+
+// ================= НИЖНЯЯ ПАНЕЛЬ И ИКОНКИ =================
+const ICON_COL='rgba(140,222,255,.95)';
+// скруглённый прямоугольник
+function rr(x,y,w,h,rad){
+  ctx.beginPath();
+  ctx.moveTo(x+rad,y);
+  ctx.arcTo(x+w,y,x+w,y+h,rad);
+  ctx.arcTo(x+w,y+h,x,y+h,rad);
+  ctx.arcTo(x,y+h,x,y,rad);
+  ctx.arcTo(x,y,x+w,y,rad);
+  ctx.closePath();
+}
+// нижняя панель в стиле HUD
+function drawBottomBar(){
+  const y=H-BAR_H;
+  const g=ctx.createLinearGradient(0,y,0,H);
+  g.addColorStop(0,'rgba(28,38,76,.88)');
+  g.addColorStop(1,'rgba(14,19,42,.88)');
+  ctx.fillStyle=g;
+  ctx.fillRect(FX,y,FW,BAR_H);
+  // верхняя окантовка со свечением, как у верхней рамки
+  ctx.save();
+  ctx.shadowColor='rgba(122,216,255,.6)';
+  ctx.shadowBlur=6;
+  ctx.fillStyle='rgba(122,216,255,.45)';
+  ctx.fillRect(FX,y,FW,2);
+  ctx.restore();
+  // иконки
+  for(const b of btns){
+    ctx.save();
+    ctx.shadowColor='rgba(122,216,255,.5)';
+    ctx.shadowBlur=6;
+    ctx.strokeStyle=ICON_COL;
+    ctx.fillStyle=ICON_COL;
+    ctx.lineWidth=3;
+    ctx.lineCap='round';
+    ctx.lineJoin='round';
+    if(b.id==='restart') drawRestartIcon(b.x,b.y);
+    if(b.id==='sound')   drawSpeakerIcon(b.x,b.y);
+    if(b.id==='help')    drawHelpIcon(b.x,b.y);
+    if(b.id==='menu')    drawGearIcon(b.x,b.y);
+    ctx.restore();
+  }
+}
+// рестарт: классический круг со стрелкой, толсто и чисто
+function drawRestartIcon(x,y){
+  const R=BTN_R*0.6;
+  ctx.beginPath();
+  ctx.arc(x,y,R,-Math.PI*0.55,Math.PI*0.95,false);
+  ctx.stroke();
+  // наконечник стрелки на конце дуги, направлен по ходу движения
+  const aEnd=Math.PI*0.95;
+  const ax=x+R*Math.cos(aEnd), ay=y+R*Math.sin(aEnd);
+  const tang=aEnd+Math.PI/2;
+  ctx.save();
+  ctx.translate(ax,ay);
+  ctx.rotate(tang);
+  ctx.beginPath();
+  ctx.moveTo(10,0);        // кончик стрелки по ходу
+  ctx.lineTo(-2,6.5);      // крыло сзади
+  ctx.lineTo(-2,-6.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+// динамик (звук вкл/выкл)
+function drawSpeakerIcon(x,y){
+  const s=BTN_R/19;
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.scale(s,s);
+  // корпус: скруглённый компактный динамик
+  ctx.beginPath();
+  ctx.moveTo(-11,-4);
+  ctx.quadraticCurveTo(-6,-4,-3,-7);
+  ctx.lineTo(0,-10);
+  ctx.quadraticCurveTo(2,-12,2,-9);
+  ctx.lineTo(2,9);
+  ctx.quadraticCurveTo(2,12,0,10);
+  ctx.lineTo(-3,7);
+  ctx.quadraticCurveTo(-6,4,-11,4);
+  ctx.quadraticCurveTo(-13,4,-13,2);
+  ctx.lineTo(-13,-2);
+  ctx.quadraticCurveTo(-13,-4,-11,-4);
+  ctx.closePath();
+  ctx.fill();
+  if(soundOn){
+    // две плавные дуги разной длины
+    ctx.beginPath(); ctx.arc(3,0,6.5,-Math.PI/2.6,Math.PI/2.6); ctx.stroke();
+    ctx.beginPath(); ctx.arc(3,0,11.5,-Math.PI/2.9,Math.PI/2.9); ctx.stroke();
+  }else{
+    // мягкий крестик — звук выключен
+    ctx.save();
+    ctx.strokeStyle='rgba(255,90,105,.95)';
+    ctx.lineWidth=3;
+    ctx.beginPath();
+    ctx.moveTo(6,-7); ctx.lineTo(15,7);
+    ctx.moveTo(15,-7); ctx.lineTo(6,7);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+// вопросик (как играть)
+function drawHelpIcon(x,y){
+  ctx.font='bold '+(BTN_R*1.5)+'px Segoe UI, Arial';
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText('?',x,y+1);
+}
+// шестерёнка: цельный силуэт — 8 зубьев дугами, сплошное тело, круглое отверстие
+function drawGearIcon(x,y){
+  const R=BTN_R*0.58;   // внешний радиус зубьев
+  const R2=R*0.74;      // радиус впадин
+  const teeth=8;
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.beginPath();
+  for(let i=0;i<teeth;i++){
+    const a0=(i/teeth)*Math.PI*2;          // начало зуба
+    const a1=((i+0.4)/teeth)*Math.PI*2;    // конец зуба (зуб ~40% шага)
+    const b0=((i+0.5)/teeth)*Math.PI*2;    // начало впадины
+    const b1=((i+1)/teeth)*Math.PI*2;      // конец впадины = следующий зуб
+    if(i===0) ctx.moveTo(Math.cos(a0)*R,Math.sin(a0)*R);
+    ctx.arc(0,0,R,a0,a1,false);            // дуга зуба (внешний радиус)
+    ctx.arc(0,0,R2,b0,b1,false);           // дуга впадины (внутренний радиус)
+  }
+  ctx.closePath();
+  ctx.fill();
+  // отверстие в центре
+  ctx.save();
+  ctx.fillStyle='rgba(13,18,40,1)';
+  ctx.beginPath(); ctx.arc(0,0,R2*0.5,0,7); ctx.fill();
+  ctx.restore();
+  ctx.restore();
+}
+
+// ================= ОКНА (меню, подтверждение) =================
+// панель окна в стиле игры; возвращает координаты для кнопок
+function drawWindow(w,h,heading){
+  const x=(W-w)/2, y=(H-h)/2;
+  ctx.save();
+  ctx.shadowColor='rgba(0,0,0,.6)';
+  ctx.shadowBlur=24;
+  const g=ctx.createLinearGradient(0,y,0,y+h);
+  g.addColorStop(0,'rgba(30,42,84,.97)');
+  g.addColorStop(1,'rgba(16,22,48,.97)');
+  ctx.fillStyle=g;
+  rr(x,y,w,h,16); ctx.fill();
+  ctx.shadowBlur=0;
+  ctx.strokeStyle='rgba(122,216,255,.5)';
+  ctx.lineWidth=2;
+  rr(x,y,w,h,16); ctx.stroke();
+  ctx.restore();
+  if(heading){
+    ctx.fillStyle='#7fd8ff';
+    ctx.font='bold 22px Arial'; ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.shadowColor='rgba(122,216,255,.5)'; ctx.shadowBlur=10;
+    ctx.fillText(heading,x+w/2,y+34);
+    ctx.shadowBlur=0;
+  }
+  return {x,y};
+}
+// кнопка внутри окна; добавляет зону нажатия в winBtns
+function winButton(id,text,x,y,w,h,accent){
+  winBtns.push({id,x,y,w,h});
+  drawBtnFace(text,x,y,w,h,accent,false);
+}
+// кнопка главного меню; добавляет зону нажатия в menuBtns
+function menuButton(id,text,x,y,w,h){
+  menuBtns.push({id,x,y,w,h});
+  // подсветка только у нажатой кнопки
+  drawBtnFace(text,x,y,w,h,false,id===menuPressed);
+}
+// общий внешний вид кнопок в стиле игры
+function drawBtnFace(text,x,y,w,h,accent,pressed){
+  ctx.save();
+  if(pressed){
+    // нажатая: яркая заливка, как у прежней «Новой игры»
+    ctx.shadowColor='rgba(58,160,255,.6)';
+    ctx.shadowBlur=12;
+    const gp=ctx.createLinearGradient(0,y,0,y+h);
+    gp.addColorStop(0,'#3aa0ff'); gp.addColorStop(1,'#1f6fd6');
+    ctx.fillStyle=gp;
+  }else if(accent){
+    ctx.shadowColor='rgba(58,160,255,.5)';
+    ctx.shadowBlur=10;
+    const g=ctx.createLinearGradient(0,y,0,y+h);
+    g.addColorStop(0,'#3aa0ff'); g.addColorStop(1,'#1f6fd6');
+    ctx.fillStyle=g;
+  }else{
+    ctx.shadowColor='rgba(122,216,255,.35)';
+    ctx.shadowBlur=10;
+    const g=ctx.createLinearGradient(0,y,0,y+h);
+    g.addColorStop(0,'rgba(52,70,128,.95)'); g.addColorStop(1,'rgba(30,42,84,.95)');
+    ctx.fillStyle=g;
+  }
+  rr(x,y,w,h,12); ctx.fill();
+  ctx.shadowBlur=0;
+  ctx.strokeStyle=pressed?'rgba(160,225,255,.9)':'rgba(122,216,255,.5)';
+  ctx.lineWidth=2;
+  rr(x,y,w,h,12); ctx.stroke();
+  ctx.fillStyle='#fff';
+  ctx.font='bold 17px Arial'; ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText(text,x+w/2,y+h/2+1);
+  ctx.restore();
+}
+// затемнение фона под окном
+function drawDim(){
+  ctx.fillStyle='rgba(8,10,22,.72)';
+  ctx.fillRect(0,0,W,H);
+}
+// окно паузы/меню
+function drawPauseWin(){
+  drawDim();
+  winBtns=[];
+  const w=Math.min(300,FW-30), h=250;
+  const {x,y}=drawWindow(w,h,'Меню');
+  ctx.fillStyle='#fff';
+  ctx.font='16px Arial'; ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText('Очки: '+score, x+w/2, y+68);
+  ctx.fillStyle='#ffd76b';
+  ctx.fillText('Рекорд: '+best, x+w/2, y+94);
+  ctx.fillStyle='#7fd8ff';
+  ctx.fillText('Уровень '+level, x+w/2, y+120);
+  const bw=w-60, bx=x+30;
+  winButton('resume','ПРОДОЛЖИТЬ',bx,y+142,bw,42,true);
+  winButton('exit','В ГЛАВНОЕ МЕНЮ',bx,y+192,bw,42,false);
+}
+// окно подтверждения рестарта
+function drawConfirmWin(){
+  drawDim();
+  winBtns=[];
+  const w=Math.min(300,FW-30), h=190;
+  const {x,y}=drawWindow(w,h,'Начать заново?');
+  ctx.fillStyle='#eaf2ff';
+  ctx.font='15px Arial'; ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText('Прогресс уровня будет сброшен.', x+w/2, y+66);
+  const bw=(w-70)/2;
+  winButton('yes','ДА',x+22,y+100,bw,44,true);
+  winButton('no','НЕТ',x+w-22-bw,y+100,bw,44,false);
+}
+
+// ================= ГЛАВНОЕ МЕНЮ =================
+function drawMainMenu(){
+  drawBG();
+  menuBtns=[];
+  // заголовок в стиле игры
+  ctx.save();
+  ctx.fillStyle='#7fd8ff';
+  ctx.font='bold 34px Segoe UI, Arial'; ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.shadowColor='rgba(122,216,255,.55)'; ctx.shadowBlur=18;
+  ctx.fillText('БАБЛ ШУТЕР', FX+FW/2, H*0.20);
+  ctx.shadowBlur=0;
+  ctx.fillStyle='rgba(234,242,255,.85)';
+  ctx.font='15px Segoe UI, Arial';
+  ctx.fillText('Лопай пузыри — ставь рекорды', FX+FW/2, H*0.20+34);
+  ctx.restore();
+  // пункты меню: продолжить (если партия на паузе), новая игра, рекорд, лидеры, как играть, выход
+  const items=[];
+  if(canContinue) items.push(['resume','ПРОДОЛЖИТЬ']);
+  items.push(['newgame','НОВАЯ ИГРА']);
+  items.push(['record','ВАШ РЕКОРД']);
+  items.push(['leaders','ЛИДЕРЫ']);
+  items.push(['help','КАК ИГРАТЬ']);
+  items.push(['exit','ВЫХОД']);
+  // размеры подгоняем под высоту экрана, чтобы всё влезало
+  const bh=H<680?38:46, gap=H<680?8:12;
+  const bw=Math.min(340,FW-40), bx=(W-bw)/2;
+  const total=items.length*bh+(items.length-1)*gap;
+  let by=Math.max(H*0.30,(H-total)/2+10);
+  for(const it of items){
+    menuButton(it[0],it[1],bx,by,bw,bh);
+    by+=bh+gap;
+  }
+}
+// окно личного рекорда: компактное, по центру, не наезжает на кнопки меню
+function drawRecordWin(){
+  drawMainMenu();
+  drawDim();
+  winBtns=[];
+  const w=Math.min(280,FW-70), h=170;
+  const {x,y}=drawWindow(w,h,'Рекорд');
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillStyle='#ffd76b';
+  ctx.font='bold 40px Segoe UI, Arial';
+  ctx.shadowColor='rgba(255,215,107,.4)'; ctx.shadowBlur=12;
+  ctx.fillText(best, x+w/2, y+84);
+  ctx.shadowBlur=0;
+  ctx.fillStyle='#eaf2ff';
+  ctx.font='13px Arial';
+  ctx.fillText('Ваш личный рекорд', x+w/2, y+112);
+  const bw=w-56, bx=x+28;
+  winButton('close','ЗАКРЫТЬ',bx,y+124,bw,40,false);
+}
+// окно-заглушка «Лидеры» — только когда ВК недоступен (открыли вне ВК)
+function drawLeadersWin(){
+  drawMainMenu();
+  drawDim();
+  winBtns=[];
+  const w=Math.min(300,FW-30), h=190;
+  const {x,y}=drawWindow(w,h,'Лидеры');
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillStyle='#eaf2ff';
+  ctx.font='15px Arial';
+  ctx.fillText('Таблица лидеров доступна', x+w/2, y+78);
+  ctx.fillStyle='#7fd8ff';
+  ctx.font='14px Arial';
+  ctx.fillText('при запуске игры в ВКонтакте.', x+w/2, y+102);
+  const bw=w-60, bx=x+30;
+  winButton('close','ЗАКРЫТЬ',bx,y+126,bw,42,false);
+}
+// выход из игры: внутри ВК — нативное закрытие приложения;
+// вне ВК — пробуем закрыть вкладку, иначе экран «спасибо за игру»
+function exitGame(){
+  if(closeVKApp()){
+    // если по какой-то причине не закрылось — вернёмся к заглушке
+    setTimeout(()=>{
+      if(state!=='mainmenu') return;
+      showExitScreen();
+    },300);
+    return;
+  }
+  try{ window.close(); }catch(err){}
+  setTimeout(()=>{
+    if(state!=='mainmenu') return;
+    showExitScreen();
+  },50);
+}
+function showExitScreen(){
+  state='exit';
+  rules.classList.add('gone');
+  title.classList.add('gone');
+  ovmsg.classList.remove('gone');
+  ovmsg.innerHTML='Спасибо за игру!<br>Ваш рекорд: <b>'+best+'</b>';
+  btn.textContent='В МЕНЮ';
+  overlay.classList.remove('hidden');
+  sOver();
+}
+
+// ================= ЗВУК (старый набор + переключение) =================
+let AC=null;
+function initAudio(){ if(!AC) AC=new (window.AudioContext||window.webkitAudioContext)(); }
+function sShoot(){
+  if(!AC||!soundOn) return; const t=AC.currentTime;
+  const o=AC.createOscillator(), g=AC.createGain();
+  o.type='sine'; o.frequency.setValueAtTime(340,t);
+  o.frequency.exponentialRampToValueAtTime(180,t+0.1);
+  g.gain.setValueAtTime(0.06,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.12);
+  o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t+0.13);
+}
+function sPop(n){
+  if(!AC||!soundOn) return; const t=AC.currentTime;
+  // одиночный «пик»: один тон, как лопается один пузырь
+  const f=500+Math.random()*400;
+  const o=AC.createOscillator(), g=AC.createGain();
+  o.type='sine'; o.frequency.setValueAtTime(f,t);
+  o.frequency.exponentialRampToValueAtTime(f*1.6,t+0.05);
+  g.gain.setValueAtTime(0.05,t);
+  g.gain.exponentialRampToValueAtTime(0.001,t+0.09);
+  o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t+0.1);
+}
+function sTick(){
+  if(!AC||!soundOn) return; const t=AC.currentTime;
+  const o=AC.createOscillator(), g=AC.createGain();
+  o.type='sine'; o.frequency.setValueAtTime(220,t);
+  g.gain.setValueAtTime(0.03,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.06);
+  o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t+0.07);
+}
+function sMiss(){
+  if(!AC||!soundOn) return; const t=AC.currentTime;
+  const o=AC.createOscillator(), g=AC.createGain();
+  o.type='sawtooth'; o.frequency.setValueAtTime(170,t);
+  o.frequency.exponentialRampToValueAtTime(110,t+0.14);
+  g.gain.setValueAtTime(0.04,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.16);
+  o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t+0.17);
+}
+function sSwap(){
+  if(!AC||!soundOn) return; const t=AC.currentTime;
+  const o=AC.createOscillator(), g=AC.createGain();
+  o.type='sine'; o.frequency.setValueAtTime(480,t);
+  o.frequency.setValueAtTime(620,t+0.05);
+  g.gain.setValueAtTime(0.05,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.12);
+  o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t+0.13);
+}
+function sLevel(){
+  if(!AC||!soundOn) return; const t=AC.currentTime;
+  [523,659,784].forEach((f,i)=>{
+    const o=AC.createOscillator(), g=AC.createGain();
+    o.type='triangle'; o.frequency.setValueAtTime(f,t+i*0.12);
+    g.gain.setValueAtTime(0.06,t+i*0.12);
+    g.gain.exponentialRampToValueAtTime(0.001,t+i*0.12+0.25);
+    o.connect(g); g.connect(AC.destination); o.start(t+i*0.12); o.stop(t+i*0.12+0.26);
+  });
+}
+function sOver(){
+  if(!AC||!soundOn) return; const t=AC.currentTime;
+  [392,311,262].forEach((f,i)=>{
+    const o=AC.createOscillator(), g=AC.createGain();
+    o.type='triangle'; o.frequency.setValueAtTime(f,t+i*0.18);
+    g.gain.setValueAtTime(0.07,t+i*0.18);
+    g.gain.exponentialRampToValueAtTime(0.001,t+i*0.18+0.3);
+    o.connect(g); g.connect(AC.destination); o.start(t+i*0.18); o.stop(t+i*0.18+0.31);
+  });
+}
+
+// ================= БАННЕРЫ (плавно, без мерцания) =================
+let bannerT=0, bannerMax=0;
+function showBanner(text,dur){
+  bannerText=text;
+  banner=dur; bannerMax=dur; bannerT=0;
+}
+// рисуем баннер: плавное появление с ростом и мягкое исчезновение
+function drawBanner(dt){
+  if(banner<=0) return;
+  banner-=dt;
+  const passed=bannerMax-banner; // сколько прошло
+  // появление 0.2 c, исчезновение последние 0.45 c
+  const aIn=Math.min(1,passed/0.2);
+  const aOut=Math.min(1,banner/0.45);
+  const alpha=Math.min(aIn,aOut);
+  // мягкий рост из чуть меньшего размера
+  const scale=0.86+0.14*(1-Math.pow(1-aIn,3));
+  ctx.save();
+  ctx.globalAlpha=Math.max(0,alpha);
+  ctx.translate(FX+FW/2,H*0.4);
+  ctx.scale(scale,scale);
+  ctx.shadowColor='rgba(122,216,255,.6)';
+  ctx.shadowBlur=16;
+  ctx.fillStyle='#9fe0ff';
+  ctx.font='bold 32px Segoe UI, Arial';
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText(bannerText,0,0);
+  ctx.restore();
+}
+
+// ================= УПРАВЛЕНИЕ =================
+// минимальный угол над горизонтом: ниже него прицел не опускается
+const MIN_AIM=Math.PI/9; // 20 градусов
+function ptAngle(x,y){
+  let dx=x-shootX, dy=y-shootY;
+  if(dy>-10) dy=-10;
+  let a=Math.atan2(dy,dx);
+  // ограничиваем угол: не целиться полого (это убирает «зигзаг»)
+  if(a>-MIN_AIM) a=-MIN_AIM;              // слишком полого вправо
+  if(a<-Math.PI+MIN_AIM) a=-Math.PI+MIN_AIM; // слишком полого влево
+  return a;
+}
+// попадание по зоне шарика «след.» (обмен)
+function hitNext(x,y){
+  return state==='play' && !fly && Math.hypot(x-nextX,y-nextY)<r*1.6;
+}
+// обмен текущего и следующего шариков
+function doSwap(){
+  const tmp=cur; cur=nxt; nxt=tmp;
+  swapFlash=1;
+  sSwap();
+}
+// плавный доворот угла к цели (по кратчайшей дуге)
+function smoothAim(dt){
+  if(!touchAim) return;
+  let diff=aimTarget-aimA;
+  while(diff>Math.PI) diff-=2*Math.PI;
+  while(diff<-Math.PI) diff+=2*Math.PI;
+  aimA+=diff*(1-Math.exp(-10*dt));
+  if(Math.abs(diff)<0.01){ aimA=aimTarget; touchAim=false; }
+}
+function shoot(){
+  if(state!=='play'||fly) return;
+  if(dropOff>0.001) return; // во время спуска ряда стрелять нельзя
+  if(shootCd>0) return;     // защита от дребезга
+  fly={x:shootX,y:shootY,vx:Math.cos(aimA)*760,vy:Math.sin(aimA)*760,color:cur,trail:[]};
+  cur=nxt; nxt=randColorOnBoard();
+  shootCd=0.15; // после выстрела 0.15 с новый невозможен
+  sShoot();
+}
+// показать панель правил (из главного меню или из игры)
+function showRules(returnState){
+  stateBefore=returnState;
+  state='help';
+  title.classList.remove('gone');
+  rules.classList.remove('gone');
+  ovmsg.classList.add('gone');
+  btn.textContent = returnState==='play' ? 'ПРОДОЛЖИТЬ' : 'НАЗАД';
+  overlay.classList.remove('hidden');
+}
+function hitBottomButton(x,y){
+  for(const b of btns){
+    if(Math.hypot(x-b.x,y-b.y)<Math.max(b.r,26)) return b.id;
+  }
+  return null;
+}
+function hitWinButton(x,y){
+  for(const b of winBtns){
+    if(x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h) return b.id;
+  }
+  return null;
+}
+function hitMenuButton(x,y){
+  for(const b of menuBtns){
+    if(x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h) return b.id;
+  }
+  return null;
+}
+// действие по кнопке главного меню
+function menuAction(id){
+  if(id==='resume'){ state='play'; }
+  if(id==='newgame') restartGame();
+  if(id==='record') state='record';
+  if(id==='leaders') openLeaders();
+  if(id==='help') showRules('mainmenu');
+  if(id==='exit') exitGame();
+}
+// полный рестарт с самого начала
+function restartGame(){
+  overlay.classList.add('hidden');
+  level=1; score=0; newLevel(); state='play'; canContinue=true;
+}
+// выход в главное меню с сохранением партии
+function exitToMenu(){
+  state='mainmenu';
+  canContinue=true;
+  overlay.classList.add('hidden');
+}
+
+canvas.addEventListener('pointermove',e=>{
+  if(state!=='play') return;
+  // двигаем прицел только своим пальцем (или мышью без зажатия)
+  if(activePointer!==null && e.pointerId!==activePointer) return;
+  if(e.pointerType==='mouse'){
+    aimA=ptAngle(e.clientX,e.clientY); aimTarget=aimA; touchAim=false; lastTouch=false;
+  }else{
+    aimTarget=ptAngle(e.clientX,e.clientY); touchAim=true; lastTouch=true;
+  }
+});
+canvas.addEventListener('pointerdown',e=>{
+  initAudio();
+  const x=e.clientX, y=e.clientY;
+  const now=performance.now();
+  // главное меню: фиксируем нажатую кнопку, срабатывание — на отпускании
+  if(state==='mainmenu'){
+    menuPressed=hitMenuButton(x,y);
+    return;
+  }
+  // окно рекорда
+  if(state==='record'){
+    const id=hitWinButton(x,y);
+    if(id==='close') state='mainmenu';
+    return;
+  }
+  // окно-заглушка «Лидеры»
+  if(state==='leaders'){
+    const id=hitWinButton(x,y);
+    if(id==='close') state='mainmenu';
+    return;
+  }
+  // окна: меню и подтверждение
+  if(state==='pause'){
+    const id=hitWinButton(x,y);
+    if(id==='resume') state='play';
+    if(id==='exit') exitToMenu();
+    return;
+  }
+  if(state==='confirm'){
+    const id=hitWinButton(x,y);
+    if(id==='yes') restartGame();
+    if(id==='no') state='play';
+    return;
+  }
+  if(state!=='play') return;
+  // дребезг: новое «нажатие» слишком быстро после отпускания — игнорируем
+  if(now-lastUpTime<80) return;
+  // один палец — один ввод: второй палец и дубль события игнорируем
+  if(activePointer!==null) return;
+  activePointer=e.pointerId;
+  downTime=now;
+  // кнопки нижней панели
+  const bid=hitBottomButton(x,y);
+  if(bid==='restart'){ state='confirm'; activePointer=null; return; }
+  if(bid==='sound'){
+    soundOn=!soundOn;
+    localStorage.setItem('bub_snd',soundOn?'1':'0');
+    activePointer=null;
+    return;
+  }
+  if(bid==='help'){ showRules('play'); activePointer=null; return; }
+  if(bid==='menu'){ state='pause'; activePointer=null; return; }
+  // тап по «след.» — обмен вместо прицеливания/выстрела
+  if(hitNext(x,y)){
+    doSwap();
+    lastTouch=(e.pointerType!=='mouse');
+    touchAim=false; aiming=false;
+    activePointer=null;
+    return;
+  }
+  if(e.pointerType==='mouse'){
+    aimA=ptAngle(x,y); aimTarget=aimA; touchAim=false; lastTouch=false;
+    activePointer=null; // мышь не блокируем
+    shoot();
+  }else{
+    aimTarget=ptAngle(x,y); touchAim=true; lastTouch=true; aiming=true;
+  }
+});
+function releasePointer(e){
+  if(state==='mainmenu'){
+    // срабатывание кнопки меню — если палец отпущен на ней же
+    if(menuPressed && hitMenuButton(e.clientX,e.clientY)===menuPressed) menuAction(menuPressed);
+    menuPressed=null;
+    return;
+  }
+  if(activePointer!==null && e.pointerId!==activePointer) return;
+  activePointer=null;
+  lastUpTime=performance.now();
+  if(state!=='play'){ aiming=false; return; }
+  if(aiming){
+    // дребезг-пара: «нажатие-отпускание» короче 60 мс — не стреляем
+    if(lastUpTime-downTime<60){ aiming=false; return; }
+    if(lastTouch){
+      aimTarget=ptAngle(e.clientX,e.clientY); touchAim=true;
+      // доворачиваем до конца мгновенно в момент выстрела
+      aimA=aimTarget;
+    }
+    shoot(); aiming=false;
+  }
+}
+canvas.addEventListener('pointerup',releasePointer);
+canvas.addEventListener('pointercancel',releasePointer);
+
+btn.addEventListener('click',()=>{
+  initAudio();
+  overlay.classList.add('hidden');
+  if(state==='help'){ state=stateBefore; return; }
+  if(state==='over'){ restartGame(); return; }
+  if(state==='exit'){ state='mainmenu'; return; }
+  restartGame();
+});
+
+function gameOver(){
+  state='over';
+  canContinue=false; // после проигрыша продолжать нечего
+  best=Math.max(best,score); localStorage.setItem('bub_best',best);
+  rules.classList.add('gone');          // правила на экране проигрыша не нужны
+  title.classList.add('gone');
+  ovmsg.classList.remove('gone');
+  ovmsg.innerHTML='Очки: <b>'+score+'</b><br>Рекорд: <b>'+best+'</b>';
+  btn.textContent='ЕЩЁ РАЗ';
+  overlay.classList.remove('hidden');
+  sOver();
+  // реклама ВК: после проигрыша, не чаще раза в 90 секунд
+  setTimeout(showAdIfAllowed,400);
+}
+
+// ================= ПРИЦЕЛЬНАЯ ЛИНИЯ =================
+function drawGuide(){
+  if(state!=='play'||fly) return;
+  let x=shootX,y=shootY, dx=Math.cos(aimA), dy=Math.sin(aimA);
+  let bounces=0; // максимум один отскок от стенки
+  ctx.save(); ctx.globalAlpha=0.35;
+  ctx.fillStyle=PALETTE[cur]||'#fff';
+  for(let i=0;i<600;i++){
+    x+=dx*5; y+=dy*5;
+    if(x<FX+r||x>FX+FW-r){
+      bounces++;
+      if(bounces>1) break; // зигзага нет: после второго отскока линию обрываем
+      dx*=-1; x+=dx*10;
+    }
+    if(y<=offY){ y=offY; break; } // потолок поля: как настоящий шарик, под рамку не заходим
+    let hit=false;
+    for(let a=0;a<grid.length&&!hit;a++)for(let b=0;b<rowLen(a);b++){
+      if(grid[a][b]>=0 && Math.hypot(cellX(a,b)-x,cellY(a)+(-dropOff)-y)<2*r*0.95) hit=true;
+    }
+    if(hit) break;
+    if(i%3===0){ ctx.beginPath(); ctx.arc(x,y,2.4,0,7); ctx.fill(); }
+  }
+  ctx.restore();
+  // пузырёк-прицел: почти мгновенно догоняет точку попадания,
+  // лёгкое сглаживание только на мелких движениях
+  if(!ghostInit){ ghostX=x; ghostY=y; ghostInit=true; }
+  const dist=Math.hypot(x-ghostX,y-ghostY);
+  if(dist>r*2.2){
+    ghostX=x; ghostY=y; // большое отставание — догнали разом
+  }else{
+    const k=1-Math.exp(-35*gdt);
+    ghostX+=(x-ghostX)*k;
+    ghostY+=(y-ghostY)*k;
+  }
+  drawAimGhost(ghostX,ghostY,cur);
+}
+
+// ================= ФОН =================
+function drawBG(){
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#141b38'); g.addColorStop(1,'#0b1020');
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  // боковые стенки поля (внутри экрана, в цвет рамки HUD)
+  ctx.save();
+  ctx.shadowColor='rgba(122,216,255,.6)';
+  ctx.shadowBlur=6;
+  ctx.fillStyle='rgba(122,216,255,.45)';
+  ctx.fillRect(FX,0,3,H);
+  ctx.fillRect(FX+FW-3,0,3,H);
+  ctx.restore();
+  // верхняя планка (неподвижна — это потолок)
+  ctx.fillStyle='rgba(255,255,255,.08)';
+  ctx.fillRect(FX,offY-r-4,FW,4);
+}
+
+// ================= ЦИКЛ =================
+let last=0;
+function loop(ts){
+  requestAnimationFrame(loop);
+  const dt=Math.min((ts-last)/1000||0,0.033); last=ts;
+  gdt=dt;
+  if(shootCd>0) shootCd=Math.max(0,shootCd-dt);
+  if(swapFlash>0) swapFlash=Math.max(0,swapFlash-dt*4);
+  // плавный спуск поля после добавления ряда (игра активна)
+  if(state==='play'&&dropOff>0) dropOff=Math.max(0,dropOff-dt*rowH/DROP_TIME);
+  if(state==='play') smoothAim(dt);
+
+  // главное меню и его окна (рекорд, лидеры-заглушка)
+  if(state==='mainmenu'||state==='record'||state==='leaders'){
+    if(state==='record') drawRecordWin();
+    else if(state==='leaders') drawLeadersWin();
+    else drawMainMenu();
+    return;
+  }
+
+  drawBG();
+
+  // при паузе и окнах игровые объекты заморожены — рисуем как есть
+  // летящий шарик
+  if(state==='play'&&fly){
+    fly.x+=fly.vx*dt; fly.y+=fly.vy*dt;
+    if(fly.x<FX+r){ fly.x=FX+r; fly.vx*=-1; }
+    if(fly.x>FX+FW-r){ fly.x=FX+FW-r; fly.vx*=-1; }
+    fly.trail.push({x:fly.x,y:fly.y});
+    if(fly.trail.length>10) fly.trail.shift();
+    let snapped=false;
+    if(fly.y-r<=offY-r*0.2){ snapped=true; }
+    if(!snapped) for(let a=0;a<grid.length&&!snapped;a++)for(let b=0;b<rowLen(a);b++){
+      if(grid[a][b]>=0 && Math.hypot(cellX(a,b)-fly.x,cellY(a)-fly.y)<2*r*0.92) snapped=true;
+    }
+    if(snapped){ snapBubble(fly); fly=null; }
+  }
+
+  // падающие
+  if(state==='play') for(let i=falling.length-1;i>=0;i--){
+    const f=falling[i];
+    f.vy+=900*dt; f.y+=f.vy*dt; f.x+=f.vx*dt; f.sp+=f.vx*dt*0.02;
+    if(f.y>H+2*r) falling.splice(i,1);
+  }
+  // частицы
+  if(state==='play') for(let i=parts.length-1;i>=0;i--){
+    const p=parts[i];
+    p.life-=dt; p.x+=p.vx*dt; p.y+=p.vy*dt; p.vy+=300*dt;
+    if(p.life<=0) parts.splice(i,1);
+  }
+
+  // сетка (со сдвигом анимации спуска)
+  for(let a=0;a<grid.length;a++)for(let b=0;b<rowLen(a);b++){
+    const v=grid[a][b];
+    if(v>=0){
+      drawBubble(cellX(a,b),cellY(a)-dropOff,v);
+      if(cellY(a)-dropOff>=deathY && state==='play' && dropOff<=0.001){ fly=null; gameOver(); }
+    }
+  }
+  // падающие рисуем поверх
+  for(const f of falling) drawBubble(f.x,f.y,f.color,Math.max(0.2,1-f.y/(H+40)));
+  // частицы
+  for(const p of parts){
+    ctx.globalAlpha=Math.max(0,p.life*2);
+    ctx.fillStyle=p.color;
+    ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,7); ctx.fill();
+  }
+  ctx.globalAlpha=1;
+
+  // летящий шарик: след и сам шарик
+  if(fly){
+    for(let i=0;i<fly.trail.length;i++){
+      const tr=fly.trail[i];
+      ctx.globalAlpha=0.28*(i/fly.trail.length);
+      ctx.fillStyle=PALETTE[fly.color]||'#fff';
+      ctx.beginPath(); ctx.arc(tr.x,tr.y,r*0.45,0,7); ctx.fill();
+    }
+    ctx.globalAlpha=1;
+    drawBubble(fly.x,fly.y,fly.color);
+  }
+
+  if(state==='play'){
+    drawGuide();
+    // стрелок
+    drawBubble(shootX,shootY,cur,1,1);
+    // следующий (со статичным кольцом)
+    ctx.fillStyle='rgba(255,255,255,.5)';
+    ctx.font='bold 12px Arial'; ctx.textAlign='center';
+    ctx.fillText('след.', nextX, shootY-r*0.4);
+    drawNextBubble();
+    // индикатор промахов
+    drawMisses();
+  }
+
+  // нижняя панель с кнопками — поверх, всегда при активной игре
+  if(state==='play'||state==='pause'||state==='confirm') drawBottomBar();
+
+  // окна поверх всего
+  if(state==='pause') drawPauseWin();
+  if(state==='confirm') drawConfirmWin();
+
+  // баннер: плавное появление и исчезновение
+  drawBanner(dt);
+}
+resize();
+overlay.classList.add('hidden'); // старт сразу с главного меню
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
