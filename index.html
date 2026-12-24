@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>Бабл Шутер</title>
+<title>Шарик Бабл</title>
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#0b1020;font-family:'Segoe UI',Arial,Helvetica,sans-serif;
     -webkit-user-select:none;user-select:none;touch-action:none}
@@ -51,7 +51,7 @@
 <canvas id="c"></canvas>
 <div id="bar"><span class="sc" id="scoreTxt">Очки: 0</span><span class="rec" id="recTxt"></span><span class="lvl" id="lvlTxt">Уровень 1</span></div>
 <div id="overlay">
-  <h1 id="title">БАБЛ ШУТЕР</h1>
+  <h1 id="title">ШАРИК БАБЛ</h1>
   <div id="rules">
     <h2>Как играть</h2>
     <p>Стреляй и собирай три и более одинаковых шарика. Группа лопается и приносит очки.</p>
@@ -699,7 +699,7 @@ function drawMainMenu(){
   ctx.fillStyle='#7fd8ff';
   ctx.font='bold 34px Segoe UI, Arial'; ctx.textAlign='center'; ctx.textBaseline='middle';
   ctx.shadowColor='rgba(122,216,255,.55)'; ctx.shadowBlur=18;
-  ctx.fillText('БАБЛ ШУТЕР', FX+FW/2, H*0.20);
+  ctx.fillText('ШАРИК БАБЛ', FX+FW/2, H*0.20);
   ctx.shadowBlur=0;
   ctx.fillStyle='rgba(234,242,255,.85)';
   ctx.font='15px Segoe UI, Arial';
